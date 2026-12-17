@@ -18,8 +18,11 @@ Books stay on the reader's device (IndexedDB). The app has no server and collect
 
 It is a static site: upload this folder as is.
 
-- **Netlify or Cloudflare Pages (recommended):** applies `_headers` (CSP, HSTS, no framing, nosniff).
-- **GitHub Pages:** works with the CSP in `index.html`; `_headers` is ignored there.
+- **Vercel:** import the repository, Framework Preset *Other*, no build command. Applies `vercel.json` (CSP, HSTS, no framing, nosniff).
+- **Netlify or Cloudflare Pages:** applies `_headers`, the same headers.
+- **GitHub Pages:** works with the CSP in `index.html`; the extra headers are ignored there.
+
+`vercel.json` and `_headers` carry a hash of the inline script in `index.html`. Change that script and both hashes must be updated, or the page will not run.
 
 ## Dependencies
 
