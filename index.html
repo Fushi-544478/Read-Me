@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-fEdOPIb+HuwDVcPFjJikLTH3CBxrrKNK6d2jeAzHqwo='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Read to me</title>
+<meta name="claude:search" content="A minimal read-aloud app that turns ebooks and pasted chapters into an audiobook you can read along with. Paste a chapter or open an EPUB, PDF or text file, press play, and the paragraph being read is softly marked while the rest dims. Calm paper page with Paper, Sepia and Night reading themes, adjustable text size, a chapter picker, speed and voice controls. Pasted chapters are kept in chapter order, and a Continue listening card shows where you stopped last time. Installs to the home screen and works offline. Also called a text-to-speech reader or audiobook player.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Read to me">
+<meta name="theme-color" content="#faf8f4">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+/* fonts ship with the app: works offline and sends nothing to a font service */
+@font-face{font-family:Literata;font-weight:400;font-display:swap;src:url(fonts/literata-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Literata;font-weight:600;font-display:swap;src:url(fonts/literata-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:Geist;font-weight:400;font-display:swap;src:url(fonts/geist-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:Geist;font-weight:500;font-display:swap;src:url(fonts/geist-latin-500-normal.woff2) format('woff2')}
+/* reading themes: Auto follows the device; text is never pure black or pure white, to go easy on the eyes */
+:root{color-scheme:light dark;--bg:light-dark(#faf8f4,#1a1918);--ink:light-dark(#2d2a26,#d6d0c5);--sub:light-dark(#6e675e,#9c958a);--line:light-dark(rgba(45,42,38,.1),rgba(214,208,197,.1));--field:light-dark(#f0ece5,#252321);--hi:light-dark(rgba(240,190,60,.26),rgba(230,180,90,.16));--fs:19px;--ui:Geist,system-ui,sans-serif;--ease:cubic-bezier(.22,1,.36,1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+:root[data-read=paper]{color-scheme:light}:root[data-read=night]{color-scheme:dark}
+:root[data-read=sepia]{color-scheme:light;--bg:#f4ecdc;--ink:#45372a;--sub:#7d6a55;--line:rgba(69,55,42,.12);--field:#eadfca;--hi:rgba(196,140,50,.22)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--ui);overflow-x:clip;transition:background-color 300ms var(--ease),color 300ms var(--ease)}
+button,select,input,textarea,output{font:inherit;color:inherit}
+button,select{min-height:44px;border:0;border-radius:10px;background:transparent;cursor:pointer;transition:background-color 160ms var(--ease),transform 120ms var(--ease)}
+button:active{transform:scale(.98)}
+button:hover,select:hover{background:var(--field)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+[hidden]{display:none!important}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px) 8px calc(env(safe-area-inset-left) + 12px)}
+.bar .in{max-width:calc(36 * var(--fs) - 24px);margin:0 auto;display:flex;align-items:center;gap:4px}
+.where{flex:1;display:grid;padding-inline:12px}
+#title{font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.where:has(#chapWrap[hidden]) #title{font-size:15px;font-weight:500;color:var(--ink)}
+#chapWrap{display:flex;align-items:center;gap:2px;color:var(--ink)}
+#chap{appearance:none;-webkit-appearance:none;min-height:28px;padding:0;font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+#chap:hover{background:transparent}
+#chapWrap svg{width:16px;height:16px;flex:none;color:var(--sub);pointer-events:none}
+.ib{width:44px;height:44px;display:grid;place-items:center;padding:0;color:var(--sub);border-radius:999px;flex:none}
+#prefsBtn{font-size:16px;font-weight:500}
+</style>
+<header class="bar"><div class="in">
+<div class="where"><div id="title">Alice's Adventures in Wonderland</div><label id="chapWrap"><select id="chap" aria-label="Chapter"></select><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label></div>
+<button class="ib" id="prefsBtn" aria-label="Reading settings">Aa</button>
+<button class="ib" id="openBtn" aria-label="Add a book or chapter"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+</div></header>
+
+<style>
+.panel{max-width:calc(36 * var(--fs));margin:0 auto;padding:20px 24px 24px;border-bottom:1px solid var(--line);animation:rise 240ms var(--ease)}
+@keyframes rise{from{opacity:0;translate:0 -8px}}
+.panel h2{font-size:15px;font-weight:500;margin:0 0 4px}
+.panel .err{color:light-dark(#a3392b,#e08a7c);font-size:14px;margin:8px 0 0}
+.panel p{margin:0 0 12px;color:var(--sub);font-size:14px}
+.panel a{color:inherit}
+textarea{width:100%;min-height:144px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;background:var(--field);font:16px/1.6 Literata,Georgia,serif;resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.btn{padding:0 16px;border:1px solid var(--line)}
+.primary{background:var(--ink);color:var(--bg)}
+.primary:hover{background:var(--ink);opacity:.9}
+.file{display:inline-flex;align-items:center;min-height:44px;border-radius:10px;cursor:pointer;transition:background-color 160ms var(--ease)}
+.file:hover{background:var(--field)}
+.file:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.set{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;font-size:14px;color:var(--sub)}
+.set+.set{border-top:1px solid var(--line)}
+.seg{display:flex;gap:4px;background:var(--field);padding:4px;border-radius:12px}
+.seg button{min-height:36px;padding:0 12px;border-radius:8px;font-size:14px;color:var(--ink)}
+.seg button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 2px rgba(45,35,20,.1)}
+#fsv{min-width:32px;align-self:center;text-align:center;color:var(--ink);font-variant-numeric:tabular-nums}
+#voice{padding:0 12px;border:1px solid var(--line);color:var(--ink);max-width:100%}
+.panel .fine{font-size:12px;line-height:1.5;margin:12px 0 0}
+</style>
+<section id="prefs" class="panel" hidden>
+<div class="set">Theme<div class="seg" id="themes"><button data-t="auto">Auto</button><button data-t="paper">Paper</button><button data-t="sepia">Sepia</button><button data-t="night">Night</button></div></div>
+<div class="set">Text size<div class="seg"><button id="smaller" aria-label="Smaller text">A−</button><output id="fsv">19</output><button id="bigger" aria-label="Bigger text">A+</button></div></div>
+<div class="set"><label for="voice">Voice</label><select id="voice" disabled><option value="">Device default</option></select></div>
+<p class="fine">Books you open stay on this device. Some browsers' online voices send the text to their voice service to speak it. Built with pdf.js (Apache 2.0), JSZip (MIT), and the Literata and Geist fonts (SIL Open Font License).</p>
+</section>
+
+<section id="open" class="panel" hidden>
+<h2><label for="paste">Paste a chapter</label></h2>
+<p id="pasteHelp">Copy a chapter from wherever you read the book and paste it here. Paste chapters one at a time, in any order: each is filed under its chapter number, so the book stays in order.</p>
+<textarea id="paste" aria-describedby="pasteHelp openErr" placeholder="Paste a chapter"></textarea>
+<p class="err" id="openErr" role="alert" hidden></p>
+<div class="row"><button class="btn primary" id="readPaste">Read this</button><label class="btn file">Open a file<input type="file" id="file" accept=".txt,.epub,.pdf,.html,.htm,text/plain,application/epub+zip,application/pdf,text/html"></label><button class="btn" id="closeOpen">Close</button></div>
+<p>Files can be EPUB, PDF or TXT. Free public-domain books: <a href="https://www.gutenberg.org">Project Gutenberg</a>, <a href="https://standardebooks.org">Standard Ebooks</a>.</p>
+</section>
+
+<style>
+#book{max-width:36em;margin:0 auto;padding:32px 24px 240px;font:400 var(--fs)/1.75 Literata,Georgia,serif}
+#note{font:13px/1.5 var(--ui);color:var(--sub);margin:0 0 32px}
+#paras p{margin:0 0 1em;cursor:pointer;transition:opacity 300ms var(--ease)}
+.sk{height:.8em;margin:.5em 0;border-radius:6px;background:var(--field);animation:breathe 1.4s ease-in-out infinite alternate}
+.sk.gap{visibility:hidden}
+@keyframes breathe{from{opacity:.45}}
+#paras p.ch{font-weight:600;font-size:1.2em;line-height:1.35;margin:2em 0 1em}
+#paras p.ch:first-child{margin-top:0}
+/* read-along: the paragraph being spoken keeps full contrast and a soft mark; the rest steps back */
+body.playing #paras p:not(.on){opacity:.5}
+#paras span{padding:2px 4px;margin:0 -4px;border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:background-color 300ms var(--ease)}
+#paras p.on span{background-color:var(--hi)}
+</style>
+<main id="book"><div id="note">Sample: the opening of Alice's Adventures in Wonderland by Lewis Carroll (1865, public domain)</div><div id="paras"></div></main>
+
+<style>
+.player{position:fixed;inset:auto 0 0;z-index:2;background:var(--bg);border-top:1px solid var(--line);padding:4px calc(env(safe-area-inset-right) + 24px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 24px)}
+.player .in{max-width:calc(36 * var(--fs) - 48px);margin:0 auto}
+#seek{width:100%;height:28px;margin:0;accent-color:var(--ink)}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px}
+.mid{display:flex;align-items:center;gap:12px}
+#play{width:56px;height:56px;background:var(--ink);color:var(--bg)}
+#play:hover{background:var(--ink);opacity:.9}
+#play svg{fill:currentColor;stroke:none;width:24px;height:24px}
+#rate{justify-self:start;appearance:none;-webkit-appearance:none;padding:0 12px;font-size:14px;font-weight:500;color:var(--sub)}
+#pct{justify-self:end;font-size:13px;color:var(--sub);text-align:end;font-variant-numeric:tabular-nums}
+#msg{font-size:13px;color:var(--sub);margin:0 0 4px;text-align:center}
+#msg:empty{display:none}
+#follow{position:fixed;left:50%;translate:-50% 0;bottom:calc(env(safe-area-inset-bottom) + 120px);z-index:2;min-height:40px;padding:0 16px;border-radius:999px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:500;box-shadow:0 8px 24px rgba(45,35,20,.16);animation:pop 240ms var(--ease)}
+@keyframes pop{from{opacity:0;translate:-50% 8px}}
+#resume{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 112px);z-index:2;max-width:calc(36 * var(--fs));margin:0 auto;display:flex;align-items:center;gap:8px;padding:12px 4px 12px 16px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 24px rgba(45,35,20,.12);animation:up 240ms var(--ease)}
+@keyframes up{from{opacity:0;translate:0 8px}}
+#resume .rt{flex:1;display:grid;gap:2px}
+#resWhen{font-size:12px;color:var(--sub)}
+#resWhere{font-size:15px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#resText{font:14px/1.45 Literata,Georgia,serif;color:var(--sub);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#resGo{flex:none}
+#follow:hover{background:var(--ink);opacity:.9}
+</style>
+<button id="follow" hidden>Back to reading</button>
+<div id="resume" role="region" aria-label="Continue listening" hidden><div class="rt"><div id="resWhen"></div><div id="resWhere"></div><div id="resText"></div></div><button class="btn primary" id="resGo">Resume</button><button class="ib" id="resX" aria-label="Dismiss"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+<footer class="player"><div class="in">
+<input type="range" id="seek" min="0" max="0" value="0" aria-label="Position in book">
+<div class="ctl">
+<select id="rate" aria-label="Speed"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select>
+<div class="mid"><button class="ib" id="prev" aria-label="Previous paragraph"><svg viewBox="0 0 24 24"><path d="M19 20 9 12l10-8zM5 19V5"/></svg></button><button class="ib" id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button><button class="ib" id="next" aria-label="Next paragraph"><svg viewBox="0 0 24 24"><path d="m5 4 10 8-10 8zM19 5v14"/></svg></button></div>
+<div id="pct">0%</div>
+</div>
+<p id="msg" role="status"></p>
+</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const KEY='readtome';
+const oops=m=>Object.assign(Error(m),{plain:true}); // an error whose message is meant for the reader
+const SAMPLE={title:"Alice's Adventures in Wonderland",note:$('note').textContent,text:`CHAPTER I. Down the Rabbit-Hole
+
+Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do: once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it, “and what is the use of a book,” thought Alice “without pictures or conversations?”
+
+So she was considering in her own mind (as well as she could, for the hot day made her feel very sleepy and stupid), whether the pleasure of making a daisy-chain would be worth the trouble of getting up and picking the daisies, when suddenly a White Rabbit with pink eyes ran close by her.
+
+There was nothing so very remarkable in that; nor did Alice think it so very much out of the way to hear the Rabbit say to itself, “Oh dear! Oh dear! I shall be late!” (when she thought it over afterwards, it occurred to her that she ought to have wondered at this, but at the time it all seemed quite natural); but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, and then hurried on, Alice started to her feet, for it flashed across her mind that she had never before seen a rabbit with either a waistcoat-pocket, or a watch to take out of it, and burning with curiosity, she ran across the field after it, and fortunately was just in time to see it pop down a large rabbit-hole under the hedge.`};
+const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}}};
+const msg=t=>{$('msg').textContent=t||''};
+// the book itself lives in IndexedDB: a long novel is several MB, past what localStorage allows on iPhone
+const idb=(mode,f)=>new Promise((ok,no)=>{const r=indexedDB.open('readtome',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onerror=()=>no(r.error);r.onsuccess=()=>{const t=r.result.transaction('kv',mode),q=f(t.objectStore('kv'));t.oncomplete=()=>{ok(q.result);r.result.close()};t.onerror=t.onabort=()=>no(t.error)}});
+const saveBook=b=>idb('readwrite',s=>s.put(b.pasted?{title:b.title,pasted:b.pasted}:b,'book')).then(()=>{try{localStorage.removeItem(KEY)}catch{}return true},()=>false);
+const loadBook=()=>idb('readonly',s=>s.get('book')).catch(()=>null);
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let book,pos=0,run=0,playing=false,tts=null,chaps=[]; // chaps: [first paragraph index, label]
+let {rate=1,voice='',theme='auto',fs=19}=store.get(KEY+':set')||{},follow=true;
+// stored settings are input too: keep them to known values
+rate=[0.75,1,1.25,1.5].includes(+rate)?+rate:1;fs=Math.min(28,Math.max(14,Math.round(+fs)||19));theme=['auto','paper','sepia','night'].includes(theme)?theme:'auto';voice=String(voice).slice(0,200);
+const saveSet=()=>store.set(KEY+':set',{rate,voice,theme,fs});
+
+// speech engines take at most ~2000 characters per line, so long paragraphs are cut at sentence ends
+function cut(s,max=1500){const out=[];while(s.length>max){let i=s.lastIndexOf('. ',max);if(i<max/2)i=s.lastIndexOf(' ',max);if(i<1)i=max;out.push(s.slice(0,i+1).trim());s=s.slice(i+1).trim()}if(s)out.push(s);return out}
+function paras(t){
+  t=t.replace(/\r/g,'');
+  const g=t.match(/\*\*\* ?START OF[^\n]*\n([\s\S]*?)\*\*\* ?END OF/i);if(g)t=g[1]; // Project Gutenberg licence header/footer
+  return t.split(/\n\s*\n/.test(t)?/\n\s*\n/:/\n/).map(p=>p.replace(/\s+/g,' ').trim()).filter(Boolean).flatMap(p=>cut(p))
+    .filter((p,i,a)=>{const n=chapNo(p);return n==null||!i||chapNo(a[i-1])!==n}); // a heading printed twice in a row
+}
+// a short paragraph starting "Chapter 12" / "CHAPTER IV" / "Ch. 3" is a chapter heading; returns its number or null
+const roman=s=>{const v={I:1,V:5,X:10,L:50,C:100,D:500,M:1000},r=s.toUpperCase();let n=0;for(let i=0;i<r.length;i++)n+=v[r[i]]<(v[r[i+1]]||0)?-v[r[i]]:v[r[i]];return n};
+const chapNo=t=>{const m=t.length<120&&t.match(/^(?:\d+\.\s*)?(?:chapter|ch\.)\s*(\d+|[ivxlcdm]+)\b/i);return m?(/^\d+$/.test(m[1])?+m[1]:roman(m[1])):null};
+const B='p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,dt,dd';
+const blocks=d=>{const e=[...d.querySelectorAll(B)].filter(x=>!x.querySelector(B));return(e.length?e.map(x=>x.textContent):[(d.body||d.documentElement)?.textContent||'']).join('\n\n')};
+const parse=(s,x)=>{const D=new DOMParser();let d=x&&D.parseFromString(s,'application/xhtml+xml');if(!d||d.querySelector('parsererror'))d=D.parseFromString(s,'text/html');return d};
+const norm=p=>{const o=[];for(const s of p.split('/'))s==='..'?o.pop():s&&s!=='.'&&o.push(s);return o.join('/')};
+const need=(g,src)=>window[g]?0:new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>no(oops("Couldn't load the file reader, check your connection"));document.head.append(s)});
+
+async function epub(buf,name){
+  await need('JSZip','vendor/jszip.min.js');
+  const z=await JSZip.loadAsync(buf),rd=p=>z.file(p)?.async('string'),xml=s=>new DOMParser().parseFromString(s||'<x/>','application/xml');
+  const opfPath=xml(await rd('META-INF/container.xml')).querySelector('rootfile')?.getAttribute('full-path');
+  if(!opfPath)throw oops('This EPUB looks damaged');
+  const opf=xml(await rd(opfPath)),dir=opfPath.replace(/[^/]*$/,''),items={},parts=[];
+  for(const i of opf.querySelectorAll('item'))items[i.getAttribute('id')]=i.getAttribute('href');
+  for(const r of opf.querySelectorAll('itemref')){const h=items[r.getAttribute('idref')],s=h&&await rd(norm(dir+decodeURIComponent(h.split('#')[0])));if(s)parts.push(blocks(parse(s,1)))}
+  return{title:opf.getElementsByTagNameNS('*','title')[0]?.textContent.trim()||name,paras:paras(parts.join('\n\n'))};
+}
+async function pdf(buf,name){
+  const lib=await import(new URL('vendor/pdf.min.js',document.baseURI).href).catch(()=>{throw oops("Couldn't load the file reader, check your connection")});
+  lib.GlobalWorkerOptions.workerSrc=new URL('vendor/pdf.worker.min.js',document.baseURI).href;
+  // isEvalSupported:false also shuts the CVE-2024-4367 path (script hidden in a PDF font), on top of the fixed version
+  const doc=await lib.getDocument({data:buf,isEvalSupported:false}).promise,pages=[];
+  for(let n=1;n<=doc.numPages;n++){
+    msg(`Reading page ${n} of ${doc.numPages}…`);
+    // PDFs keep lines, not paragraphs: rebuild lines, then break paragraphs at an indent, a wider gap,
+    // a short last line or a chapter heading
+    const lines=[];let l={t:'',r:0};
+    for(const i of(await(await doc.getPage(n)).getTextContent()).items){
+      l.t+=i.str;
+      if(i.str.trim()){if(l.x==null){l.x=i.transform[4];l.y=i.transform[5]}l.r=Math.max(l.r,i.transform[4]+i.width)}
+      if(i.hasEOL){lines.push(l);l={t:'',r:0}}
+    }
+    lines.push(l);
+    const ls=lines.filter(x=>x.x!=null&&!/^\d+$/.test(x.t.trim())); // drop blanks and page numbers
+    const max=Math.max(0,...ls.map(x=>x.r)),minX=Math.min(...ls.map(x=>x.x));
+    const dys=ls.slice(1).map((x,k)=>ls[k].y-x.y).filter(d=>d>0).sort((a,b)=>a-b),dy=dys[dys.length>>1]||0;
+    let out='';
+    ls.forEach((x,k)=>{
+      const t=x.t.replace(/\s+/g,' ').trim(),h=chapNo(t)!=null,p=ls[k-1];
+      if((h||p&&(x.x>minX+4||p.y-x.y>dy*1.4))&&!out.endsWith('\n\n'))out+='\n\n'; // also at a page's top: the last page may end mid-paragraph
+      out+=t+(h||x.r<max*.85?'\n\n':' ');
+    });
+    pages.push(out);
+  }
+  const t=(await doc.getMetadata().catch(()=>null))?.info?.Title;
+  return{title:t||name,paras:paras(pages.join(''))}; // no break between pages: paragraphs run across them
+}
+const TYPES=['txt','epub','pdf','html','htm'],MAX_MB=200;
+async function fromFile(f){
+  const ext=f.name.split('.').pop().toLowerCase();
+  if(!TYPES.includes(ext))throw oops('Open an EPUB, PDF or TXT file');
+  if(f.size>MAX_MB*1048576)throw oops(`That file is over ${MAX_MB} MB, too big to open here`);
+  const name=f.name.replace(/\.[^.]+$/,'').replace(/\.\d+$/,'').replace(/[-_]+/g,' ').replace(/\s*\b(pdf|epub|txt)\b\s*/gi,' ').trim().replace(/\b\w/g,c=>c.toUpperCase());
+  if(ext==='epub')return epub(await f.arrayBuffer(),name);
+  if(ext==='pdf')return pdf(await f.arrayBuffer(),name);
+  const t=await f.text();
+  return{title:name,paras:paras(/^html?$/.test(ext)?blocks(parse(t)):t)};
+}
+
+function show(b,p=0){
+  book=b;
+  $('title').textContent=b.title;$('note').textContent=b.note||'';$('note').hidden=!b.note;
+  const f=document.createDocumentFragment();
+  b.paras.forEach((t,i)=>{const e=document.createElement('p'),s=document.createElement('span');s.textContent=t;e.dataset.i=i;if(chapNo(t)!=null)e.className='ch';e.append(s);f.append(e)});
+  $('paras').replaceChildren(f);$('seek').max=b.paras.length-1;
+  if(b.pasted){let i=0;chaps=b.pasted.map(c=>{const ch=[i,chapNo(c.paras[0])!=null?c.paras[0]:'Chapter '+c.n];i+=c.paras.length;return ch})}
+  else chaps=b.paras.flatMap((t,i)=>chapNo(t)==null?[]:[[i,t]]);
+  $('chap').replaceChildren(...chaps.map(([i,t])=>new Option(t.length>60?t.slice(0,59)+'…':t,i)));$('chapWrap').hidden=!chaps.length;
+  pos=0;setPos(Math.max(0,Math.min(Math.floor(+p)||0,b.paras.length-1)),true);
+}
+function setPos(i,jumped){
+  const ps=$('paras').children;ps[pos]?.classList.remove('on');pos=i;
+  const e=ps[i];e?.classList.add('on');
+  $('seek').value=i;$('pct').textContent=`${Math.floor(i/book.paras.length*100)}% · ${i+1}/${book.paras.length}`;
+  const c=chaps.findLast(([s])=>s<=i);$('chap').value=c?c[0]:'';
+  if(e&&(playing&&follow||jumped&&i))e.scrollIntoView({block:'center',behavior:reduce||jumped?'auto':'smooth'});
+  store.set(KEY+':pos',i);if(playing)store.set(KEY+':at',Date.now()); // when they last listened, for the Continue card
+}
+function setPlaying(v){playing=v;document.querySelector('#play path').setAttribute('d',v?'M6 5h4v14H6zm8 0h4v14h-4z':'M8 5v14l11-7z');$('play').setAttribute('aria-label',v?'Pause':'Play');document.body.classList.toggle('playing',v);if(v)$('resume').hidden=true;v?setFollow(true):$('follow').hidden=true}
+const setFollow=v=>{follow=v;$('follow').hidden=v||!playing};
+
+// device voices: one sentence at a time, since Chrome's online voices stop after ~15 s of continuous speech
+const sentences=t=>{
+  const out=[];
+  for(let s of t.match(/[^.!?…]+(?:[.!?…]+["”’)\]]*|$)\s*/g)||[t]){s=s.trim();const p=out.length-1;
+    if(p>=0&&/\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt)\.$/.test(out[p]))out[p]+=' '+s;else out.push(s)} // "Mr. Wade" stays one piece
+  return out.flatMap(s=>cut(s,220)).filter(Boolean);
+};
+function sayOne(text){return new Promise((ok,no)=>{const u=new SpeechSynthesisUtterance(text);u.rate=rate;const dv=speechSynthesis.getVoices?.().find(v=>v.voiceURI===voice);if(dv){u.voice=dv;u.lang=dv.lang}u.onend=ok;u.onerror=e=>/interrupt|cancel/.test(e.error)?ok():no({code:e.error});speechSynthesis.speak(u)})}
+async function speak(b,start,my){
+  if(tts)return tts.speak(b.map((text,k)=>({text,id:String(start+k),rate,...(voice&&{voice})})));
+  if(!('speechSynthesis'in window))throw{code:'no_voice'};
+  for(let k=0;k<b.length;k++){if(my!==run)return;setPos(start+k);for(const s of sentences(b[k])){if(my!==run)return;await sayOne(s)}}
+}
+async function play(){
+  if(!book)return; // still loading the saved book
+  const my=++run;setPlaying(true);msg('');
+  while(my===run){
+    const start=pos,b=book.paras.slice(start,start+8);
+    try{await speak(b,start,my)}
+    catch(e){
+      if(my!==run)return;
+      if(e?.code==='rate_limited'){msg('Voice is busy, trying again…');await wait(4000);continue}
+      if(e?.code==='not_granted')tts=null;
+      console.warn(e);msg(e?.code==='no_voice'?'This browser has no read-aloud voice':'Paused');break;
+    }
+    if(my!==run)return;
+    const next=start+b.length;
+    if(next>=book.paras.length){setPos(0);msg('Finished, press play to start over');break}
+    setPos(next);
+  }
+  if(my===run)setPlaying(false);
+}
+function pause(){run++;setPlaying(false);try{tts?.stop()}catch{}if('speechSynthesis'in window)speechSynthesis.cancel()}
+function jump(i){const was=playing;pause();setPos(Math.max(0,Math.min(i,book.paras.length-1)),true);if(was)play()}
+
+function open(b){
+  pause();
+  if(!b.paras.length){show(book,pos);$('open').hidden=false;err('No readable text found in that');return false}
+  show(b,0);$('open').hidden=true;$('resume').hidden=true;scrollTo(0,0);
+  msg('Ready to play');
+  saveBook(b).then(ok=>ok||msg("Couldn't save this book on this device, it won't be here after you close the app"));
+  return true;
+}
+
+$('play').onclick=()=>playing?pause():play();
+$('prev').onclick=()=>jump(pos-1);
+$('next').onclick=()=>jump(pos+1);
+$('paras').onclick=e=>{const p=e.target.closest('p');if(p){jump(+p.dataset.i);if(!playing)play()}};
+$('seek').oninput=e=>{if(!playing)setPos(+e.target.value)};
+$('seek').onchange=e=>jump(+e.target.value);
+$('rate').value=String(rate);
+$('rate').onchange=e=>{rate=+e.target.value;saveSet();if(playing)try{tts?.setRate(rate)}catch{}};
+$('voice').onchange=e=>{voice=e.target.value;saveSet();if(playing)jump(pos)};
+const toggle=(id,other)=>{$(other).hidden=true;$(id).hidden=!$(id).hidden;scrollTo(0,0)};
+$('openBtn').onclick=()=>toggle('open','prefs');
+$('prefsBtn').onclick=()=>toggle('prefs','open');
+// reading along: scrolling away while it plays stops the page following until "Back to reading"
+for(const ev of['wheel','touchmove'])addEventListener(ev,e=>{if(playing&&follow&&!e.target.closest?.('.player'))setFollow(false)},{passive:true});
+$('follow').onclick=()=>{setFollow(true);$('paras').children[pos]?.scrollIntoView({block:'center',behavior:reduce?'auto':'smooth'})};
+const applyTheme=()=>{const r=document.documentElement;if(theme==='auto')delete r.dataset.read;else r.dataset.read=theme;for(const b of $('themes').children)b.setAttribute('aria-pressed',b.dataset.t===theme)};
+$('themes').onclick=e=>{const b=e.target.closest('button');if(b){theme=b.dataset.t;applyTheme();saveSet()}};
+const applyFs=()=>{document.documentElement.style.setProperty('--fs',fs+'px');$('fsv').textContent=fs};
+$('smaller').onclick=()=>{fs=Math.max(14,fs-1);applyFs();saveSet()};
+$('bigger').onclick=()=>{fs=Math.min(28,fs+1);applyFs();saveSet()};
+applyTheme();applyFs();
+$('closeOpen').onclick=()=>{$('open').hidden=true};
+$('chap').onchange=e=>jump(+e.target.value);
+// Continue listening: where they stopped, how long ago, and the line it was reading
+let last=0;
+const ago=t=>{const s=(Date.now()-t)/1e3,f=new Intl.RelativeTimeFormat('en',{numeric:'auto'});for(const[u,n]of[['year',31536e3],['month',2592e3],['week',604800],['day',86400],['hour',3600],['minute',60]])if(s>=n)return f.format(-Math.floor(s/n),u);return 'just now'};
+$('resGo').onclick=()=>{jump(last);if(!playing)play()};
+$('resX').onclick=()=>{$('resume').hidden=true};
+const err=t=>{$('openErr').textContent=t||'';$('openErr').hidden=!t};
+$('paste').oninput=()=>err('');
+$('readPaste').onclick=()=>{
+  const t=$('paste').value.trim();if(!t){err('Paste a chapter first');$('paste').focus();return}
+  if(t.length>2e6){err('That paste is too long, paste one chapter at a time');return}
+  // file the paste under its chapter number (or after the last one) so pasted chapters stay in order
+  const ps=paras(t),col=book?.pasted?book.pasted.slice():[];
+  const head=ps.slice(0,3).findIndex(p=>chapNo(p)!=null);
+  const n=head<0?(col.length?col.at(-1).n+1:1):chapNo(ps[head]);
+  const k=col.findIndex(c=>c.n===n);
+  const ch={n,paras:head>0?ps.slice(head):ps}; // lines above the heading are site/book names, not story
+  if(k<0)col.push(ch);else col[k]=ch;
+  col.sort((a,b)=>a.n-b.n);
+  // a short line above the chapter heading is usually the book's name
+  const title=book?.pasted&&book.title!=='Pasted chapters'?book.title:head>0&&ps[0].length<80?ps[0]:'Pasted chapters';
+  if(!open({title,pasted:col,paras:col.flatMap(c=>c.paras)}))return;
+  $('paste').value='';
+  setPos(chaps[col.findIndex(c=>c.n===n)][0],true);
+  play(); // inside the tap so iPhone allows sound
+  msg(`${k<0?'Added':'Replaced'} chapter ${n}`);
+};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  pause();err('');msg('Opening…');$('open').hidden=true;
+  // placeholder lines shaped like paragraphs while the file is read
+  $('note').hidden=true;$('paras').replaceChildren(...[96,100,92,58,0,100,94,99,71,0,97,100,44].map(w=>Object.assign(document.createElement('div'),{className:w?'sk':'sk gap',style:`width:${w||100}%`})));
+  try{open(await fromFile(f))}
+  catch(e){
+    console.error(e);show(book,pos);msg('');$('open').hidden=false;
+    const ext=f.name.split('.').pop().toUpperCase(); // library errors are technical: say what it means instead
+    err(e.plain?e.message:`Couldn't open this ${ext} file, it may be damaged or copy-protected`);
+  }
+};
+
+(async()=>{
+  let saved=await loadBook()||store.get(KEY); // older versions saved the book in localStorage
+  const strs=a=>Array.isArray(a)&&a.every(p=>typeof p==='string');
+  if(!(saved&&typeof saved.title==='string'&&(Array.isArray(saved.pasted)?saved.pasted.every(c=>Number.isFinite(c?.n)&&strs(c.paras)):strs(saved.paras))))saved=null; // damaged or tampered save: start fresh
+  if(saved?.pasted)saved.paras=saved.pasted.flatMap(c=>c.paras);
+  show(saved?.paras?.length?saved:{...SAMPLE,paras:paras(SAMPLE.text)},store.get(KEY+':pos'));
+  if(!saved)$('open').hidden=false;
+  else if(store.get(KEY))saveBook(saved); // move it over
+  const at=store.get(KEY+':at');
+  if(at&&pos>0){last=pos;const c=chaps.findLast(([s])=>s<=pos);$('resWhen').textContent='Continue listening · '+ago(at);$('resWhere').textContent=c?c[1]:book.title;$('resText').textContent=book.paras[pos];$('resume').hidden=false}
+  document.body.dataset.ready=1;
+})();
+
+// outside Claude: list this device's voices, the user's language first
+const listVoices=()=>{
+  if(tts||!window.speechSynthesis)return;
+  const vs=speechSynthesis.getVoices?.()||[],lang=(navigator.language||'en').slice(0,2);if(!vs.length)return;
+  const pick=[...vs.filter(v=>v.lang.startsWith(lang)),...vs.filter(v=>!v.lang.startsWith(lang)&&v.lang.startsWith('en'))];
+  const v=$('voice');v.replaceChildren(new Option('Device default',''),...pick.map(x=>new Option(`${x.name} (${x.lang})`,x.voiceURI)));
+  v.value=pick.some(x=>x.voiceURI===voice)?voice:'';v.disabled=false;
+};
+listVoices();window.speechSynthesis?.addEventListener?.('voiceschanged',listVoices);
+if('serviceWorker'in navigator&&isSecureContext&&!window.claude)navigator.serviceWorker.register('sw.js').catch(()=>{}); // offline use on the website
+window.claude?.use('tts').then(t=>{
+  if(!t)return;tts=t;
+  t.onLine(({id})=>{if(id!=null&&playing)setPos(+id)});
+  const v=$('voice');v.replaceChildren(...['','buttery','airy','glassy','rounded'].map(n=>new Option(n?n[0].toUpperCase()+n.slice(1):'Claude voice',n)));
+  v.value=voice;v.disabled=false;
+}).catch(()=>{});
+}
+</script>
+</body>
+</html>

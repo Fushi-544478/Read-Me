@@ -1,0 +1,11 @@
+{
+  "name": "read-to-me",
+  "private": true,
+  "description": "Libraries shipped in vendor/ and fonts/. Run `npm audit` here to re-scan them; copy updated files from node_modules after upgrading.",
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "jszip": "3.10.2",
+    "@fontsource/literata": "5.3.1",
+    "@fontsource/geist": "5.3.1"
+  }
+}
